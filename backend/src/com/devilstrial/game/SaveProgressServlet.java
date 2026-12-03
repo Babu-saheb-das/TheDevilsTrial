@@ -15,6 +15,16 @@ import com.devilstrial.db.DBConnection;
 import com.devilstrial.game.TrialStore.SessionState;
 import com.google.gson.JsonObject;
 
+/**
+ * POST /game/progress
+ *
+ * The server is the only authority on HP, level, status and score
+ * (ValidateAnswerServlet changes them). This servlet therefore IGNORES any
+ * heroHp, devilHp, currentLevel, status or victory sent by the browser, so a
+ * player cannot fake a win or a leaderboard score. It only supports:
+ *   - newTrial: true       -> abandon the running trial and start a fresh one
+ *   - totalTimeTaken: n    -> record elapsed seconds (can only go up)
+ */
 public class SaveProgressServlet extends HttpServlet {
 
     private static final long serialVersionUID = 1L;
@@ -29,71 +39,41 @@ public class SaveProgressServlet extends HttpServlet {
         }
 
         JsonObject body = ApiIO.readJson(request);
-        boolean newTrial = body.has("newTrial") && body.get("newTrial").getAsBoolean();
+        boolean newTrial = body.has("newTrial") && ApiIO.jsonString(body, "newTrial", "false").equalsIgnoreCase("true");
 
         try {
-            String incomingStatus = ApiIO.jsonString(body, "status", "").toUpperCase();
-            boolean victory = body.has("victory") && body.get("victory").getAsBoolean();
             SessionState state;
-
             if (newTrial) {
                 abandonPlaying(userId.intValue());
                 state = TrialStore.requirePlaying(userId.intValue());
-            } else if (victory || "WON".equals(incomingStatus) || "FAILED".equals(incomingStatus)) {
+            } else {
                 SessionState latest = TrialStore.loadLatest(userId.intValue());
-                if (latest != null && ("WON".equals(latest.status) || "FAILED".equals(latest.status))) {
-                    JsonObject result = ApiIO.ok();
-                    result.add("session", TrialStore.toJson(latest));
-                    if ("WON".equals(latest.status)) {
-                        result.addProperty("score", latest.heroHp * 10);
-                    }
-                    ApiIO.writeJson(response, HttpServletResponse.SC_OK, result);
+                if (latest != null && !"PLAYING".equals(latest.status)) {
+                    // Trial already finished: report it, never reopen or change it.
+                    writeState(response, latest);
                     return;
                 }
                 state = TrialStore.requirePlaying(userId.intValue());
-            } else {
-                state = TrialStore.requirePlaying(userId.intValue());
-            }
-
-            if (body.has("heroHp")) {
-                state.heroHp = TrialStore.clampHp(ApiIO.jsonInt(body, "heroHp", state.heroHp));
-            }
-            if (body.has("devilHp")) {
-                state.devilHp = TrialStore.clampHp(ApiIO.jsonInt(body, "devilHp", state.devilHp));
-            }
-            if (body.has("currentLevel")) {
-                int level = ApiIO.jsonInt(body, "currentLevel", state.currentLevel);
-                if (level >= 1 && level <= TrialStore.MAX_LEVEL) {
-                    state.currentLevel = level;
+                if (body.has("totalTimeTaken")) {
+                    int reported = Math.max(0, ApiIO.jsonInt(body, "totalTimeTaken", state.totalTimeTaken));
+                    state.totalTimeTaken = Math.max(state.totalTimeTaken, reported);
+                    TrialStore.save(state);
                 }
             }
-            if (body.has("totalTimeTaken")) {
-                state.totalTimeTaken = Math.max(0, ApiIO.jsonInt(body, "totalTimeTaken", state.totalTimeTaken));
-            }
-
-            if (victory || "WON".equals(incomingStatus) || state.devilHp <= 0) {
-                state.status = "WON";
-                state.devilHp = 0;
-                TrialStore.save(state);
-                TrialStore.recordVictoryScore(userId.intValue(), state.heroHp);
-            } else if ("FAILED".equals(incomingStatus) || state.heroHp <= 0) {
-                state.status = "FAILED";
-                state.heroHp = 0;
-                TrialStore.save(state);
-            } else {
-                state.status = "PLAYING";
-                TrialStore.save(state);
-            }
-
-            JsonObject result = ApiIO.ok();
-            result.add("session", TrialStore.toJson(state));
-            if ("WON".equals(state.status)) {
-                result.addProperty("score", state.heroHp * 10);
-            }
-            ApiIO.writeJson(response, HttpServletResponse.SC_OK, result);
+            writeState(response, state);
         } catch (SQLException e) {
+            log("Unable to save progress", e);
             ApiIO.writeJson(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, ApiIO.error("Unable to save progress."));
         }
+    }
+
+    private static void writeState(HttpServletResponse response, SessionState state) throws IOException {
+        JsonObject result = ApiIO.ok();
+        result.add("session", TrialStore.toJson(state));
+        if ("WON".equals(state.status)) {
+            result.addProperty("score", state.heroHp * 10);
+        }
+        ApiIO.writeJson(response, HttpServletResponse.SC_OK, result);
     }
 
     private static void abandonPlaying(int userId) throws SQLException {

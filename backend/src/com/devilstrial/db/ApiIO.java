@@ -2,6 +2,7 @@ package com.devilstrial.db;
 
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.util.regex.Pattern;
 import java.nio.charset.StandardCharsets;
 
 import javax.servlet.http.HttpServletRequest;
@@ -12,6 +13,7 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
 
 public final class ApiIO {
@@ -20,14 +22,40 @@ public final class ApiIO {
 
     public static final String SESSION_USER_ID = "userId";
     public static final String SESSION_USER_NAME = "userName";
+    public static final String SESSION_USER_EMAIL = "userEmail";
+    public static final String SESSION_USER_PICTURE = "userPicture";
+
+    // Local development origins are always allowed. For a real deployment set
+    // the ALLOWED_ORIGINS environment variable, e.g. "https://mygame.example.com,https://www.mygame.example.com".
+    private static final Pattern LOCAL_ORIGIN =
+            Pattern.compile("^https?://(localhost|127\\.0\\.0\\.1)(:\\d+)?$");
 
     private ApiIO() {
     }
 
+    private static boolean isAllowedOrigin(String origin) {
+        if (LOCAL_ORIGIN.matcher(origin).matches()) {
+            return true;
+        }
+        String configured = System.getenv("ALLOWED_ORIGINS");
+        if (configured == null) {
+            return false;
+        }
+        String[] parts = configured.split(",");
+        for (int i = 0; i < parts.length; i++) {
+            if (origin.equals(parts[i].trim())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public static void applyCors(HttpServletRequest request, HttpServletResponse response) {
         String origin = request.getHeader("Origin");
-        if (origin == null || origin.isEmpty()) {
-            origin = "*";
+        // No Origin header = same-origin request, no CORS headers needed.
+        // Unknown origin = no CORS headers, so the browser blocks the call.
+        if (origin == null || origin.isEmpty() || !isAllowedOrigin(origin)) {
+            return;
         }
         response.setHeader("Access-Control-Allow-Origin", origin);
         response.setHeader("Vary", "Origin");
@@ -37,12 +65,17 @@ public final class ApiIO {
     }
 
     public static JsonObject readJson(HttpServletRequest request) throws IOException {
-        JsonElement element = JsonParser.parseReader(
-                new InputStreamReader(request.getInputStream(), StandardCharsets.UTF_8));
-        if (element == null || !element.isJsonObject()) {
+        try {
+            JsonElement element = JsonParser.parseReader(
+                    new InputStreamReader(request.getInputStream(), StandardCharsets.UTF_8));
+            if (element == null || !element.isJsonObject()) {
+                return new JsonObject();
+            }
+            return element.getAsJsonObject();
+        } catch (JsonParseException e) {
+            // Malformed body: treat as empty so the servlet answers with a clean 400/401.
             return new JsonObject();
         }
-        return element.getAsJsonObject();
     }
 
     public static void writeJson(HttpServletResponse response, int status, Object body) throws IOException {

@@ -26,11 +26,11 @@ public class FetchQuestionServlet extends HttpServlet {
         }
 
         try {
+            SessionState state = null;
             if (userId != null) {
-                SessionState state = TrialStore.requirePlaying(userId.intValue());
-                if (requestedLevel <= 0) {
-                    requestedLevel = state.currentLevel;
-                }
+                // Signed in: the server decides the chamber, so nobody can peek at later questions.
+                state = TrialStore.requirePlaying(userId.intValue());
+                requestedLevel = state.currentLevel;
             }
             if (requestedLevel <= 0) {
                 requestedLevel = 1;
@@ -41,13 +41,13 @@ public class FetchQuestionServlet extends HttpServlet {
                 ApiIO.writeJson(response, HttpServletResponse.SC_NOT_FOUND, ApiIO.error("Chamber not found."));
                 return;
             }
-            if (userId != null) {
-                SessionState state = TrialStore.requirePlaying(userId.intValue());
+            if (state != null) {
                 level.add("session", TrialStore.toJson(state));
             }
             level.addProperty("ok", true);
             ApiIO.writeJson(response, HttpServletResponse.SC_OK, level);
         } catch (SQLException e) {
+            log("Unable to load chamber", e);
             ApiIO.writeJson(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, ApiIO.error("Unable to load chamber."));
         }
     }

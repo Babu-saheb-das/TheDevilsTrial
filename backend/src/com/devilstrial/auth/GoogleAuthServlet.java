@@ -44,12 +44,16 @@ public class GoogleAuthServlet extends HttpServlet {
         try {
             payload = verifyGoogleIdToken(idToken);
         } catch (IOException e) {
+            log("Google token verification failed", e);
             ApiIO.writeJson(response, HttpServletResponse.SC_UNAUTHORIZED, ApiIO.error("Google token verification failed."));
             return;
         }
 
         String clientId = getServletContext().getInitParameter("google.clientId");
         String audience = stringValue(payload, "aud");
+        if (clientId == null || clientId.isEmpty() || "YOUR_GOOGLE_CLIENT_ID".equals(clientId)) {
+            log("WARNING: google.clientId is not set in web.xml, token audience is NOT being checked.");
+        }
         if (clientId != null && !clientId.isEmpty() && !"YOUR_GOOGLE_CLIENT_ID".equals(clientId)
                 && !clientId.equals(audience)) {
             ApiIO.writeJson(response, HttpServletResponse.SC_UNAUTHORIZED, ApiIO.error("Token audience mismatch."));
@@ -78,18 +82,27 @@ public class GoogleAuthServlet extends HttpServlet {
         try {
             userId = upsertUser(googleId, name, email);
         } catch (Exception e) {
+            log("Unable to persist user (check MySQL, schema.sql and the JDBC jar)", e);
             ApiIO.writeJson(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, ApiIO.error("Unable to persist user."));
             return;
         }
 
+        // New session id on every login (prevents session fixation).
+        HttpSession previous = request.getSession(false);
+        if (previous != null) {
+            previous.invalidate();
+        }
         HttpSession session = request.getSession(true);
         session.setAttribute(ApiIO.SESSION_USER_ID, userId);
         session.setAttribute(ApiIO.SESSION_USER_NAME, name);
+        session.setAttribute(ApiIO.SESSION_USER_EMAIL, email);
+        session.setAttribute(ApiIO.SESSION_USER_PICTURE, picture);
 
         try {
             ensurePlayingSession(userId.intValue());
-        } catch (Exception ignored) {
+        } catch (Exception e) {
             // Progress can be created on first save/validate.
+            log("Could not pre-create a PLAYING session", e);
         }
 
         JsonObject result = ApiIO.ok();
@@ -108,18 +121,17 @@ public class GoogleAuthServlet extends HttpServlet {
         connection.setConnectTimeout(8000);
         connection.setReadTimeout(8000);
         int status = connection.getResponseCode();
+        if (status != 200) {
+            throw new IOException("tokeninfo status " + status);
+        }
         BufferedReader reader = new BufferedReader(new InputStreamReader(
-                status >= 400 ? connection.getErrorStream() : connection.getInputStream(),
-                StandardCharsets.UTF_8));
+                connection.getInputStream(), StandardCharsets.UTF_8));
         StringBuilder raw = new StringBuilder();
         String line;
         while ((line = reader.readLine()) != null) {
             raw.append(line);
         }
         reader.close();
-        if (status != 200) {
-            throw new IOException("tokeninfo status " + status);
-        }
         return JsonParser.parseString(raw.toString()).getAsJsonObject();
     }
 

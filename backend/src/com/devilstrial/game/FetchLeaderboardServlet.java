@@ -8,7 +8,7 @@ import java.sql.SQLException;
 
 import javax.servlet.ServletException;
 import javax.servlet.http.HttpServlet;
-import javax.servlet.http.HttpServletRequest;
+import javax.servlet.http.HttpSe rvletRequest;
 import javax.servlet.http.HttpServletResponse;
 
 import com.devilstrial.db.ApiIO;
@@ -52,6 +52,7 @@ public class FetchLeaderboardServlet extends HttpServlet {
             result.add("leaders", entries);
             ApiIO.writeJson(response, HttpServletResponse.SC_OK, result);
         } catch (SQLException e) {
+            log("Unable to load leaderboard", e);
             ApiIO.writeJson(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, ApiIO.error("Unable to load leaderboard."));
         } finally {
             DBConnection.releaseConnection(connection);

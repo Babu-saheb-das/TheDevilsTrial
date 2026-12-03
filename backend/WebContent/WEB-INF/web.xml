@@ -8,7 +8,7 @@
 
     <context-param>
         <param-name>google.clientId</param-name>
-        <param-value>YOUR_GOOGLE_CLIENT_ID</param-value>
+        <param-value>253613009870-gknpla6p4p0kq46nlepqi17ilg84487p.apps.googleusercontent.com</param-value>
     </context-param>
 
     <filter>
@@ -27,6 +27,15 @@
     <servlet-mapping>
         <servlet-name>GoogleAuthServlet</servlet-name>
         <url-pattern>/auth/google</url-pattern>
+    </servlet-mapping>
+
+    <servlet>
+        <servlet-name>MeServlet</servlet-name>
+        <servlet-class>com.devilstrial.auth.MeServlet</servlet-class>
+    </servlet>
+    <servlet-mapping>
+        <servlet-name>MeServlet</servlet-name>
+        <url-pattern>/auth/me</url-pattern>
     </servlet-mapping>
 
     <servlet>

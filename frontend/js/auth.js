@@ -1,7 +1,7 @@
 (function initTrialAuth(global) {
   "use strict";
 
-  var CLIENT_ID = "YOUR_GOOGLE_CLIENT_ID";
+  var CLIENT_ID = "253613009870-gknpla6p4p0kq46nlepqi17ilg84487p.apps.googleusercontent.com";
 
   function apiRoot() {
     if (global.TRIAL_API_BASE) {
@@ -27,6 +27,7 @@
     picture: "",
     apiUrl: apiUrl,
     apiRoot: apiRoot,
+    restore: restore,
     isSignedIn: function () {
       return auth.userId !== null;
     }
@@ -51,6 +52,30 @@
     }
   }
 
+  function applyUser(data) {
+    auth.userId = data.user_id;
+    auth.name = data.name || "";
+    auth.email = data.email || "";
+    auth.picture = data.picture || "";
+  }
+
+  // Read the JSON body even for error statuses so the real reason is shown.
+  function readJsonResponse(res) {
+    return res
+      .json()
+      .catch(function () {
+        return {};
+      })
+      .then(function (data) {
+        if (!res.ok || data.ok === false) {
+          var err = new Error(data.error || "HTTP " + res.status);
+          err.status = res.status;
+          throw err;
+        }
+        return data;
+      });
+  }
+
   function handleGoogleCredential(response) {
     var credential = response && response.credential;
     if (!credential) {
@@ -62,24 +87,44 @@
       headers: { "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify({ idToken: credential })
     })
-      .then(function (res) {
-        if (!res.ok) {
-          throw new Error("auth " + res.status);
-        }
-        return res.json();
-      })
+      .then(readJsonResponse)
       .then(function (data) {
-        auth.userId = data.user_id;
-        auth.name = data.name || "";
-        auth.email = data.email || "";
-        auth.picture = data.picture || "";
+        applyUser(data);
         showProfile();
         if (typeof global.initGame === "function") {
           global.initGame();
         }
       })
+      .catch(function (err) {
+        console.error("Google sign-in failed:", err);
+        if (err && err.status) {
+          window.alert("Google sign-in failed (" + err.status + "): " + err.message);
+        } else {
+          window.alert("Could not reach the Tomcat API. Confirm Tomcat is running at " + apiRoot());
+        }
+      });
+  }
+
+  // Ask the server whether a session already exists (called once on page load).
+  function restore() {
+    return fetch(apiUrl("/auth/me"), {
+      credentials: "include",
+      headers: { Accept: "application/json" }
+    })
+      .then(function (res) {
+        if (!res.ok) {
+          return null;
+        }
+        return res.json();
+      })
+      .then(function (data) {
+        if (data && data.ok && data.user_id) {
+          applyUser(data);
+          showProfile();
+        }
+      })
       .catch(function () {
-        window.alert("Google sign-in could not reach the Tomcat API. Confirm Tomcat is running at " + apiRoot());
+        return null;
       });
   }
 

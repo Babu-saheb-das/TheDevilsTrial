@@ -281,6 +281,14 @@
   }
 
   function loadChamber() {
+    // Guest (not signed in): practice mode with the built-in chambers.
+    // The server never sends the correct answer, so a guest can only be
+    // checked against LOCAL_CHAMBERS.
+    if (!isSignedIn()) {
+      applyChamber(localChamber(currentChamber));
+      return Promise.resolve();
+    }
+    // Signed in: question comes from the server, answer is checked by the server.
     return fetchQuestion(currentChamber)
       .then(function (data) {
         if (data.session) {
@@ -289,17 +297,19 @@
         applyChamber(data);
         expectedOutput = "";
       })
-      .catch(function () {
+      .catch(function (err) {
+        console.error("Could not load chamber from server:", err);
         applyChamber(localChamber(currentChamber));
+        expectedOutput = "";
       });
   }
 
   function persistProgress(extra) {
     if (!isSignedIn()) {
-      return;
+      return Promise.resolve();
     }
     extra = extra || {};
-    fetch(apiUrl("/game/progress"), {
+    return fetch(apiUrl("/game/progress"), {
       method: "POST",
       credentials: "include",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
@@ -312,7 +322,8 @@
         victory: !!extra.victory,
         newTrial: !!extra.newTrial
       })
-    }).catch(function () {
+    }).catch(function (err) {
+      console.error("Could not save progress:", err);
       return null;
     });
   }
@@ -608,7 +619,23 @@
 
   function handleSubmit(event) {
     event.preventDefault();
-    checkAnswer(els.answerInput ? els.answerInput.value : "");
+    var pending = checkAnswer(els.answerInput ? els.answerInput.value : "");
+    if (pending && typeof pending.catch === "function") {
+      pending.catch(function (err) {
+        console.error("Answer check failed:", err);
+        if (ended) {
+          return;
+        }
+        if (err && err.message === "unauthorized" && global.TrialAuth) {
+          global.TrialAuth.userId = null;
+          window.alert("Your session expired. Please sign in with Google again.");
+        } else {
+          window.alert("Could not reach the server. Please try again.");
+        }
+        setInputLocked(false);
+        startTimer();
+      });
+    }
   }
 
   function initGame() {
@@ -623,13 +650,17 @@
     trialStartedAt = Date.now();
     signedIn = isSignedIn();
     updateHUD();
-    if (signedIn) {
-      persistProgress({ newTrial: true, status: "PLAYING" });
-    }
-    loadChamber().then(function () {
-      startTimer();
-      callVoice("speakTrialStart", "The trial begins.");
-    });
+    // Wait until the new trial exists on the server, then load the question,
+    // so the two requests can never race and create two PLAYING sessions.
+    var ready = signedIn
+      ? persistProgress({ newTrial: true, status: "PLAYING" })
+      : Promise.resolve();
+    ready
+      .then(loadChamber)
+      .then(function () {
+        startTimer();
+        callVoice("speakTrialStart", "The trial begins.");
+      });
   }
 
   function cacheElements() {
@@ -691,7 +722,11 @@
   document.addEventListener("DOMContentLoaded", function () {
     cacheElements();
     bindEvents();
-    initGame();
+    // Restore an existing server session (so a page refresh does not log the user out).
+    var restore = global.TrialAuth && typeof global.TrialAuth.restore === "function"
+      ? global.TrialAuth.restore()
+      : Promise.resolve();
+    restore.then(initGame);
   });
 
   global.updateHUD = updateHUD;

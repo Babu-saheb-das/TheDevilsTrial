@@ -76,6 +76,7 @@ public class ValidateAnswerServlet extends HttpServlet {
             }
             ApiIO.writeJson(response, HttpServletResponse.SC_OK, result);
         } catch (SQLException e) {
+            log("Unable to validate answer", e);
             ApiIO.writeJson(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, ApiIO.error("Unable to validate answer."));
         }
     }

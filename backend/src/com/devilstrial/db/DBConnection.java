@@ -9,16 +9,13 @@ import java.sql.SQLException;
 import java.util.Properties;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 
-/**
- * Pure Java SE JDBC access for The Devil's Trial.
- * Credentials: environment variables, then classpath/WEB-INF db.properties, then constants.
- */
 public final class DBConnection {
 
     public static final String DB_HOST = "localhost";
-    public static final int DB_PORT = 3306;
+    public static final int DB_PORT = 3307;
     public static final String DB_NAME = "devils_trial";
     public static final String DB_USER = "root";
     public static final String DB_PASSWORD = "password";
@@ -35,6 +32,7 @@ public final class DBConnection {
     private static final long BORROW_TIMEOUT_SECONDS = 8L;
 
     private final BlockingQueue<Connection> pool;
+    private final Semaphore permits;
     private final String jdbcUrl;
     private final String jdbcUser;
     private final String jdbcPassword;
@@ -65,6 +63,7 @@ public final class DBConnection {
                 properties.getProperty("db.password"),
                 DB_PASSWORD);
         pool = new ArrayBlockingQueue<Connection>(POOL_SIZE);
+        permits = new Semaphore(POOL_SIZE, true);
     }
 
     public static DBConnection getInstance() {
@@ -80,19 +79,31 @@ public final class DBConnection {
     }
 
     private Connection borrowConnection() throws SQLException {
+        // 'permits' caps the TOTAL number of open connections at POOL_SIZE.
+        // A caller waits up to BORROW_TIMEOUT_SECONDS for a free permit instead of
+        // opening unlimited connections. poll() itself must NOT wait: the pool
+        // starts empty and connections only enter it when they are released.
         try {
-            Connection connection = pool.poll(BORROW_TIMEOUT_SECONDS, TimeUnit.MILLISECONDS);
-            if (connection == null) {
-                return openPhysicalConnection();
+            if (!permits.tryAcquire(BORROW_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+                throw new SQLException("Timed out waiting for a free database connection");
             }
-            if (!isHealthy(connection)) {
-                silentlyClose(connection);
-                return openPhysicalConnection();
-            }
-            return connection;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new SQLException("Interrupted while borrowing a JDBC connection", e);
+            throw new SQLException("Interrupted while waiting for a JDBC connection", e);
+        }
+        try {
+            Connection connection = pool.poll();
+            if (connection != null && isHealthy(connection)) {
+                return connection;
+            }
+            silentlyClose(connection);
+            return openPhysicalConnection();
+        } catch (SQLException e) {
+            permits.release();
+            throw e;
+        } catch (RuntimeException e) {
+            permits.release();
+            throw e;
         }
     }
 
@@ -100,8 +111,12 @@ public final class DBConnection {
         if (connection == null) {
             return;
         }
-        if (!isHealthy(connection) || !pool.offer(connection)) {
-            silentlyClose(connection);
+        try {
+            if (!isHealthy(connection) || !pool.offer(connection)) {
+                silentlyClose(connection);
+            }
+        } finally {
+            permits.release();
         }
     }
 
@@ -123,7 +138,8 @@ public final class DBConnection {
                 connection.close();
             }
         } catch (SQLException ignored) {
-            // Pool replacement already handles a dead connection.
+            
+
         }
     }
 
@@ -163,7 +179,7 @@ public final class DBConnection {
                 properties.load(stream);
                 return properties;
             } catch (Exception ignored) {
-                // try next path
+                
             } finally {
                 silentlyCloseStream(stream);
             }
@@ -178,7 +194,7 @@ public final class DBConnection {
         try {
             stream.close();
         } catch (Exception ignored) {
-            // ignore
+            
         }
     }
 
